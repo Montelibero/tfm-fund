@@ -31,6 +31,14 @@ jobs:
         run: |
           tar --dereference --hard-dereference --directory public -cf "$RUNNER_TEMP/artifact.tar" .
           python3 scripts/check-archive.py "$RUNNER_TEMP/artifact.tar"
+      # Upload before npm code runs, so the browser step cannot alter the checked tar.
+      # A browser failure still fails this job, which blocks deployment.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
       - name: Exercise keyboard navigation in the packaged site
         run: |
           mkdir "$RUNNER_TEMP/site"
@@ -43,12 +51,6 @@ jobs:
           trap 'kill "$server_pid"' EXIT
           curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/ -o /dev/null
           node scripts/check-browser.cjs http://127.0.0.1:8000/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: github-pages
-          path: ${{ runner.temp }}/artifact.tar
-          retention-days: 1
-          if-no-files-found: error
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

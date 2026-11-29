@@ -66,31 +66,108 @@ opened the wallet, but the test did not establish a visible payment preview.
   costs and printing of *Free Private Cities* still need sources for publication.
   [Mapping grant](https://t.me/tfm_voice/18) · [Conference and TV report](https://t.me/tfm_voice/10)
 
+## Prepare Pages while PHP serves production
+
+1. Save the current apex and `www` web records and TTLs. Record the serving PHP
+   revision, document root, virtual-host configuration and certificate renewal
+   setup. If the old host deploys from `main` through a job, webhook or timer,
+   disable that deployment or pin it to the currently served revision before
+   merging. Keep the PHP site and its HTTPS certificate available for rollback.
+2. In [repository Settings → Pages](https://github.com/Montelibero/tfm-fund/settings/pages),
+   set **Build and deployment → Source** to **GitHub Actions**. Restrict the
+   `github-pages` environment to `main` and require the PR's `check` job before
+   merging `static-production` into `main`. Confirm `check` and `deploy` both
+   pass on the resulting `main` commit. If needed after fixing Pages settings,
+   run **Check and publish static site** from the Actions tab with `main` selected.
+   [Publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+3. Open the deployment URL from the `github-pages` environment. Before attaching
+   `tfm.fund`, smoke-test the selector, four locale pages, assets and discovery
+   files under the project URL, normally `https://montelibero.github.io/tfm-fund/`.
+   Test the custom 404 recovery and canonical URLs on `tfm.fund` after switching.
+   Complete the payment and content sign-off above before moving traffic.
+4. In the Montelibero organisation's **Settings → Pages**, add `tfm.fund`, add the
+   TXT record GitHub supplies, and verify the domain. Keep that TXT record. Then
+   set **Custom domain** to `tfm.fund` in the repository's Pages settings and save
+   it before changing web DNS. `public/CNAME` records the intended domain. The
+   custom Actions workflow uses the repository setting for the domain assignment.
+   [Domain verification](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/verifying-your-custom-domain-for-github-pages) · [Custom domain setup](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site)
+
 ## Switch traffic
 
-1. Record the current DNS web records and TTLs, identify the serving PHP release
-   and verify it can be restored. Keep that host available through propagation.
-2. Review the qualification changes into `static-production`. Configure Pages
-   to use GitHub Actions and restrict the `github-pages` environment to `main`.
-   Require the `check` job, merge the reviewed candidate into `main` and confirm
-   a successful deployment of that revision.
-3. Verify the domain for the Montelibero organisation with GitHub's TXT record.
-   Set the repository's custom domain to `tfm.fund` before changing web DNS.
-   The archived `CNAME` records intent. Apply the current apex and optional
-   `www` records from GitHub, preserving unrelated DNS records.
-   [Domain verification](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/verifying-your-custom-domain-for-github-pages) · [Custom domain setup](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site)
-4. Once the certificate is ready, enable **Enforce HTTPS**. Check DNS, certificate
-   and redirects from outside the old host. Fetch `/`, all four locales, their
-   images, `/robots.txt`, `/sitemap.xml`, `/llms.txt`, and both discovery files.
-   Verify the index serves `application/json`, the guide serves `text/markdown`
-   or `text/plain`, and the guide's SHA-256 matches the index. A nested
-   missing URL and the retired `/donate.php` must return **HTTP 404** with working
-   language links. Check the same status for `/README.md` and `/scripts/check.py`.
+If the provider allows it, lower the web-record TTL in advance and wait out the
+previous TTL. In a maintenance window, replace the old web records for the names
+being moved with the GitHub Pages records below. Preserve mail records, unrelated
+TXT records, and other subdomains. Remove stale apex AAAA records even if you are
+publishing over IPv4 only. If DNS is proxied, use DNS-only records for direct
+Pages hosting. If you already restrict certificate issuers with CAA, authorize
+`letsencrypt.org` for Pages. [GitHub DNS and TLS troubleshooting](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/troubleshooting-custom-domains-and-github-pages)
+
+| Name | Type | Values |
+| --- | --- | --- |
+| `@` | `A` | `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153` |
+| `@` | `AAAA` if using IPv6 | `2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153` |
+| `www` | `CNAME` if serving `www.tfm.fund` | `montelibero.github.io.` |
+
+Each address is a separate record. Check the [current GitHub DNS values](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site#dns-records-for-your-custom-domain)
+at cutover. After GitHub's DNS check succeeds and a valid certificate is served
+for `tfm.fund`, enable **Enforce HTTPS**. Allow time for TLS issuance after the DNS
+switch. The old PHP site sent HSTS, so clients with that policy cached require
+working HTTPS throughout. [Pages HTTPS setup](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https)
+
+## Verify the public site
+
+Run these checks from outside the old host after the DNS change.
+
+```sh
+dig +noall +answer tfm.fund A
+dig +noall +answer tfm.fund AAAA
+dig +noall +answer www.tfm.fund CNAME
+curl -fsSL -o /dev/null -w '%{url_effective} %{http_code}\n' http://tfm.fund/
+# Run if www was migrated as well. Expect https://tfm.fund/ and HTTP 200.
+curl -fsSL -o /dev/null -w '%{url_effective} %{http_code}\n' https://www.tfm.fund/
+```
+
+Expect the selector, four locale pages, styles, JavaScript, images and metadata
+to return `200`. Expect the nested missing path, retired PHP endpoints and
+repository-only files to return `404`. Open the nested error in a browser and
+follow its language links. Verify the locale switch, the copy button and social
+card URLs. Check that each payment link presents the intended asset and recipient
+and cancel before confirming.
+
+```sh
+(
+  set -eu
+  base=https://tfm.fund
+  status() { curl -sS -o /dev/null -w '%{http_code}' "$base$1"; }
+  for path in / /eng/ /rus/ /spa/ /cnr/ /style.css /assets/copy.js \
+    /media/cover.webp /robots.txt /sitemap.xml /llms.txt \
+    /.well-known/agent-skills/index.json \
+    /.well-known/agent-skills/montelibero-tfm-info/SKILL.md; do
+    code=$(status "$path")
+    [ "$code" = 200 ] || { printf '%s returned %s, expected 200\n' "$path" "$code"; exit 1; }
+  done
+  for path in /missing/nested/page /donate.php /set-lang.php /README.md /scripts/check.py; do
+    code=$(status "$path")
+    [ "$code" = 404 ] || { printf '%s returned %s, expected 404\n' "$path" "$code"; exit 1; }
+  done
+)
+```
+
+Check the two discovery responses. The index must serve `application/json` and
+the guide `text/markdown` or `text/plain`. Download the guide and compare its
+`shasum -a 256` output with the `sha256:` digest in the live index.
+
+The old `/` locale redirect and language cookie give way to the static selector.
+Existing locale paths still work. Update references to `donate.php` to the
+relevant locale's `#donate` section. The HTML carries its CSP, referrer policy
+and discovery links in the document. Any response headers formerly set by PHP
+depend on the new host and should be verified separately if required.
 
 ## Roll back
 
-- **Site regression** — revert the affected static changes in a reviewed PR to
-  `main`, rerun the workflow and repeat the public smoke checks.
+- **Site regression** — if a known-good static release exists, restore it through
+  a PR to `main`, deploy it and repeat the public smoke checks. If the initial
+  static release needs to be taken out of service, restore DNS to the PHP host.
 - **Hosting, DNS or TLS failure** — restore the saved web records to the verified
   PHP host. Check DNS, HTTPS, locales and the old donation handoff without sending
   funds. Keep the domain claimed on Pages until cached records have expired and
