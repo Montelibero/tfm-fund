@@ -17,6 +17,8 @@ LANGUAGES = {'eng': 'en', 'rus': 'ru', 'spa': 'es', 'cnr': 'cnr'}
 SOCIAL_LOCALES = {'eng': 'en_US', 'rus': 'ru_RU', 'spa': 'es_ES', 'cnr': 'cnr_ME'}
 ALTERNATES = {lang: f'{ORIGIN}/{folder}/' for folder, lang in LANGUAGES.items()}
 ALTERNATES['x-default'] = ORIGIN + '/'
+# Self-contained yearly reports: inline CSS/JS and embedded images are allowed, wallet links are not.
+REPORTS = {'eng/2026.html', 'rus/2026.html'}
 # Deliberately pinned independently of the HTML: a typo in a payment must fail CI.
 DONATION = 'GCSAXEHZBQY65URLO6YYDOCTRLIGTNMGCQHVW2RZPFNPTEJN6VN7TFIN'
 ISSUER = 'GACKTN5DAZGWXRWB2WLM6OPBDHAMT6SJNGLJZPQMEZBUR4JUGBX2UK7V'
@@ -33,6 +35,7 @@ class Page(HTMLParser):
     def __init__(self, path):
         super().__init__(convert_charrefs=True)
         self.path = path
+        self.report = path.relative_to(PUBLIC).as_posix() in REPORTS
         self.source = path.read_text(encoding='utf-8')
         self.elements = []
         self.ids = set()
@@ -52,12 +55,12 @@ class Page(HTMLParser):
         if 'id' in attrs:
             require(attrs['id'] not in self.ids, f'{self.path}: duplicate id {attrs["id"]}')
             self.ids.add(attrs['id'])
-        require(not any(k.startswith('on') or k == 'style' for k in attrs),
+        require(not any(k.startswith('on') or k == 'style' and not self.report for k in attrs),
                 f'{self.path}: inline script/style attribute')
-        require(tag not in {'form', 'iframe', 'object', 'embed', 'base', 'style'},
+        require(tag not in {'form', 'iframe', 'object', 'embed', 'base'} and (tag != 'style' or self.report),
                 f'{self.path}: unexpected {tag}')
         if tag == 'script':
-            require(attrs.get('src') == '../assets/copy.js' and 'defer' in attrs,
+            require('src' not in attrs if self.report else attrs.get('src') == '../assets/copy.js' and 'defer' in attrs,
                     f'{self.path}: unexpected script')
         if tag == 'img':
             require(all(k in attrs for k in ('alt', 'width', 'height')), f'{self.path}: image needs alt and dimensions')
@@ -78,7 +81,7 @@ class Page(HTMLParser):
 def check():
     ERRORS.clear()
     pages = {f.resolve(): Page(f) for f in PUBLIC.rglob('*.html')}
-    require(len(pages) == 6, 'Expected language selector, four locales and 404')
+    require(len(pages) == 6 + len(REPORTS), 'Expected language selector, four locales, 404 and yearly reports')
     used = set()
     for path, page in pages.items():
         relative = path.relative_to(PUBLIC)
@@ -92,9 +95,11 @@ def check():
         require('width=device-width' in meta.get('viewport', ''), f'{label}: missing viewport')
         require(any(a.get('charset') == 'utf-8' for a in page.attrs('meta')), f'{label}: missing charset')
         csp = meta.get('Content-Security-Policy', '')
-        require(all(rule in csp.split('; ') for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'none'", "form-action 'none'", "base-uri 'none'")), f'{label}: unsafe CSP')
-        require(meta.get('referrer') == 'no-referrer', f'{label}: missing referrer policy')
-        for tag, attrs in page.elements:
+        require(page.report or all(rule in csp.split('; ') for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'none'", "form-action 'none'", "base-uri 'none'")), f'{label}: unsafe CSP')
+        require(page.report or meta.get('referrer') == 'no-referrer', f'{label}: missing referrer policy')
+        # Files used by inline CSS get the same URL checks as links and images.
+        css_urls = re.findall(r'''url\(["']?(?!data:image/|#)([^"')]+)''', page.source)
+        for tag, attrs in page.elements + [('style', {'src': ref}) for ref in css_urls]:
             for name in ('aria-labelledby', 'aria-describedby', 'for'):
                 for target in attrs.get(name, '').split():
                     require(target in page.ids, f'{label}: missing accessible label {target}')
@@ -102,8 +107,10 @@ def check():
             if tag == 'meta' and attrs.get('property') == 'og:image':
                 refs.append(attrs['content'])
             for ref in refs:
+                if page.report and tag in {'img', 'image'} and ref.startswith('data:image/'):
+                    continue
                 url = urlsplit(urljoin(base, ref))
-                require(url.scheme in {'https', 'web+stellar'}, f'{label}: unsafe URL {ref}')
+                require(url.scheme == 'https' or url.scheme == 'web+stellar' and not page.report, f'{label}: unsafe URL {ref}')
                 if url.scheme == 'web+stellar':
                     continue
                 if url.netloc != 'tfm.fund':
@@ -116,6 +123,8 @@ def check():
                 used.add(target)
                 if url.fragment:
                     require(target in pages and unquote(url.fragment) in pages[target].ids, f'{label}: broken fragment {ref}')
+        if page.report:
+            continue
         if relative.name == '404.html':
             require(meta.get('robots') == 'noindex', '404 must not be indexed')
             continue
@@ -200,6 +209,8 @@ def check():
     fixed = {'index.html', '404.html', 'style.css', 'llms.txt', 'robots.txt', 'sitemap.xml', 'CNAME', '.nojekyll',
              'assets/copy.js', '.well-known/agent-skills/index.json', '.well-known/agent-skills/montelibero-tfm-info/SKILL.md'}
     fixed.update(f'{folder}/index.html' for folder in LANGUAGES)
+    fixed.update(REPORTS)
+    fixed.update(f'assets/ibm-plex-sans-{name}' for name in ('latin.woff2', 'cyrillic.woff2', 'OFL.txt'))
     for path in PUBLIC.rglob('*'):
         require(not path.is_symlink(), f'Publication contains a symlink: {path}')
         if path.is_file():
@@ -216,4 +227,4 @@ if __name__ == '__main__':
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)
-    print('Static checks passed: 6 pages, 4 consistent locales, payment identifiers, links, assets, SEO and public AI resources.')
+    print('Static checks passed: 6 pages, 2 yearly reports, 4 consistent locales, payment identifiers, links, assets, SEO and public AI resources.')
