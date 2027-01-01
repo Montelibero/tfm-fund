@@ -19,7 +19,6 @@ ALTERNATES = {lang: f'{ORIGIN}/{folder}/' for folder, lang in LANGUAGES.items()}
 ALTERNATES['x-default'] = ORIGIN + '/'
 # Self-contained yearly reports: inline CSS/JS and embedded images are allowed, wallet links are not.
 REPORTS = {'eng/2026.html', 'rus/2026.html'}
-REPORT_FONTS = 'https://fonts.googleapis.com/css2?'
 # Deliberately pinned independently of the HTML: a typo in a payment must fail CI.
 DONATION = 'GCSAXEHZBQY65URLO6YYDOCTRLIGTNMGCQHVW2RZPFNPTEJN6VN7TFIN'
 ISSUER = 'GACKTN5DAZGWXRWB2WLM6OPBDHAMT6SJNGLJZPQMEZBUR4JUGBX2UK7V'
@@ -98,7 +97,9 @@ def check():
         csp = meta.get('Content-Security-Policy', '')
         require(page.report or all(rule in csp.split('; ') for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'none'", "form-action 'none'", "base-uri 'none'")), f'{label}: unsafe CSP')
         require(page.report or meta.get('referrer') == 'no-referrer', f'{label}: missing referrer policy')
-        for tag, attrs in page.elements:
+        # Files used by inline CSS get the same URL checks as links and images.
+        css_urls = re.findall(r'''url\(["']?(?!data:image/|#)([^"')]+)''', page.source)
+        for tag, attrs in page.elements + [('style', {'src': ref}) for ref in css_urls]:
             for name in ('aria-labelledby', 'aria-describedby', 'for'):
                 for target in attrs.get(name, '').split():
                     require(target in page.ids, f'{label}: missing accessible label {target}')
@@ -106,8 +107,7 @@ def check():
             if tag == 'meta' and attrs.get('property') == 'og:image':
                 refs.append(attrs['content'])
             for ref in refs:
-                if page.report and (tag in {'img', 'image'} and ref.startswith('data:image/')
-                                    or tag == 'link' and ref.startswith(REPORT_FONTS)):
+                if page.report and tag in {'img', 'image'} and ref.startswith('data:image/'):
                     continue
                 url = urlsplit(urljoin(base, ref))
                 require(url.scheme == 'https' or url.scheme == 'web+stellar' and not page.report, f'{label}: unsafe URL {ref}')
@@ -210,6 +210,7 @@ def check():
              'assets/copy.js', '.well-known/agent-skills/index.json', '.well-known/agent-skills/montelibero-tfm-info/SKILL.md'}
     fixed.update(f'{folder}/index.html' for folder in LANGUAGES)
     fixed.update(REPORTS)
+    fixed.update(f'assets/ibm-plex-sans-{name}' for name in ('latin.woff2', 'cyrillic.woff2', 'OFL.txt'))
     for path in PUBLIC.rglob('*'):
         require(not path.is_symlink(), f'Publication contains a symlink: {path}')
         if path.is_file():
