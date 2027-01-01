@@ -30,6 +30,9 @@ menu and donation navigation at three viewport widths with page JavaScript disab
 - `public/{eng,rus,spa,cnr}/index.html` are the source of truth. Keep facts,
   recipients, contacts, project sources and report dates aligned across all four.
   The checks catch structural/link drift; translations still need editorial review.
+- `public/{eng,rus}/2026.html` are self-contained yearly reports. `scripts/check.py`
+  lists them in `REPORTS` and allows them inline CSS/JS, embedded images and Google
+  Fonts, but no wallet links. Add future reports to that list.
 - `public/style.css` is shared. `public/assets/copy.js` only adds address copying
   and Escape/outside-click handling for the native language disclosure.
 - `public/media/` contains the existing logo, five WebP/JPEG image pairs, four
